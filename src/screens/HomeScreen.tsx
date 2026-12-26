@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { OPPONENTS, opponentNumber } from '../game/opponents';
-import { useProgress } from '@/context/ProgressContext';
+import { useProgress } from '../context/ProgressContext';
 import { colors } from '../constants/theme';
 
 export default function HomeScreen() {

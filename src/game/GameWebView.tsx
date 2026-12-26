@@ -1,7 +1,7 @@
 import { forwardRef, useImperativeHandle, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
 import WebView, { WebViewMessageEvent } from 'react-native-webview';
-import { ENGINE_URL } from '../constants/config';
+import { POOL_ENGINE_HTML } from './poolEngine';
 import type { EngineToNative, NativeToEngine } from '../game/bridge';
 
 export type GameWebViewHandle = { send: (m: NativeToEngine) => void };
@@ -12,7 +12,7 @@ type Props = {
 };
 
 const GameWebView = forwardRef<GameWebViewHandle, Props>(function GameWebView({ onMessage, onError }, ref) {
-  const webRef = useRef<WebView>(null);
+  const webRef = useRef<WebView<object>>(null);
 
   useImperativeHandle(ref, () => ({
     send: (m) => webRef.current?.postMessage(JSON.stringify(m)),
@@ -20,9 +20,9 @@ const GameWebView = forwardRef<GameWebViewHandle, Props>(function GameWebView({ 
 
   return (
     <View style={StyleSheet.absoluteFill}>
-      <WebView
+      <WebView<object>
         ref={webRef}
-        source={{ uri: ENGINE_URL }}
+        source={{ html: POOL_ENGINE_HTML }}
         originWhitelist={['*']}
         javaScriptEnabled
         domStorageEnabled

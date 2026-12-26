@@ -5,7 +5,7 @@ export const GAME = {
 } as const;
 
 export const GAME_ID = GAME.id;
-export const GAME_PLATFORM = String(GAME_ID);
+export const GAME_PLATFORM = String(102);
 
 // Three opponents = three levels. Must match src/game/opponents.ts.
 export const TOTAL_LEVELS = 3;
