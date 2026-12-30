@@ -21,6 +21,10 @@ export interface EngineState {
 /** Messages the engine sends to the native app. */
 export type EngineToNative =
   | { type: 'ready' }
+  | { type: 'heartbeat' }
+  | { type: 'visibility'; hidden: boolean }
+  | { type: 'diagnostic'; message: string }
+  | { type: 'error'; message: string; fatal?: boolean }
   | { type: 'state'; state: EngineState }
   | { type: 'levelComplete'; level: string; shots: number; fouls: number; botRemaining: number }
   | { type: 'gameOver'; level: string; shots: number; fouls: number; reason?: string };
@@ -35,4 +39,5 @@ export type NativeToEngine =
   | { type: 'guide' }
   | { type: 'pause' }
   | { type: 'resume' }
+  | { type: 'suspend'; value: boolean }
   | { type: 'restart' };

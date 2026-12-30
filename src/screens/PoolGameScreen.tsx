@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useIsFocused } from 'expo-router';
 import { consumePendingSurveyResult } from '../services/surveySessionResult';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { AppState, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import BallTracker from '../components/game/BallTracker';
 import FineAim from '../components/game/FineAim';
@@ -29,7 +29,11 @@ export default function PoolGameScreen({ opponentId: startId }: { opponentId: st
   const [state, setState] = useState<EngineState | null>(null);
   const [power, setPower] = useState(0);
   const [rewardDone, setRewardDone] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [engineKey, setEngineKey] = useState(0);
+  const focused = useIsFocused();
+  const [appState, setAppState] = useState(AppState.currentState);
+  const suspended = !focused || appState !== 'active';
   const [paused, setPaused] = useState(false);
   const [soundOn, setSoundOnState] = useState(true);
   const { unlock, unlockedLevel } = useProgress();
@@ -40,7 +44,11 @@ export default function PoolGameScreen({ opponentId: startId }: { opponentId: st
   }, []);
 
   useEffect(() => {
-    preloadRewardedAd();
+    const subscription = AppState.addEventListener('change', (next) => {
+      setAppState(next);
+      if (next !== 'active') setPower(0);
+    });
+    return () => subscription.remove();
   }, []);
 
   const send = useCallback((m: NativeToEngine) => web.current?.send(m), []);
@@ -57,6 +65,7 @@ export default function PoolGameScreen({ opponentId: startId }: { opponentId: st
   // Returning from the survey: grant the reward only if the survey was completed.
   useFocusEffect(
     useCallback(() => {
+      setPower(0);
       let alive = true;
       consumePendingSurveyResult('level_complete').then((result) => {
         if (alive && result?.fulfilled) setRewardDone(true);
@@ -69,31 +78,52 @@ export default function PoolGameScreen({ opponentId: startId }: { opponentId: st
 
   const flow = useGameFlow(opponentNumber(startId), { highestLevel: unlockedLevel, onBegin });
 
-  const onMessage = (m: EngineToNative) => {
+  // Avoid running the rewarded-ad renderer while the pool table is animating.
+  useEffect(() => {
+    if (flow.phase === 'levelComplete') preloadRewardedAd();
+  }, [flow.phase]);
+
+  const { retry, complete, fail } = flow;
+  const onMessage = useCallback((m: EngineToNative) => {
     switch (m.type) {
       case 'ready':
-        flow.begin(opponentNumber(startId));
+        // Also used after a WebView failure: restart the current level, not the first one.
+        retry();
         break;
       case 'state':
         setState(m.state);
         break;
       case 'levelComplete':
-        flow.complete({ shots: m.shots, fouls: m.fouls, stars: starsFor(m.botRemaining), score: 1 });
+        complete({ shots: m.shots, fouls: m.fouls, stars: starsFor(m.botRemaining), score: 1 });
         unlock(Math.min(opponentNumber(m.level) + 1, OPPONENTS.length));
         break;
       case 'gameOver':
-        flow.fail();
+        fail();
         break;
     }
-  };
+  }, [retry, complete, fail, unlock]);
+
+  const onEngineError = useCallback((message: string) => {
+    setFailure(message);
+    setState(null);
+    setPower(0);
+    setPaused(false);
+  }, []);
 
   const name = OPPONENTS[flow.level - 1]?.name ?? 'Opponent';
-  const canShoot = state?.turn === 'player' && state.phase === 'aim' && !state.ballInHand && !paused;
+  const canShoot = !failure && !suspended && state?.turn === 'player' && state.phase === 'aim' && !state.ballInHand && !paused;
 
   const restart = () => {
     setRewardDone(false);
     setPower(0);
     setPaused(false);
+    if (failure) {
+      setState(null);
+      flow.setPhase('loading');
+      setFailure(null);
+      setEngineKey((key) => key + 1);
+      return;
+    }
     send({ type: 'restart' });
   };
 
@@ -112,7 +142,8 @@ export default function PoolGameScreen({ opponentId: startId }: { opponentId: st
   };
 
   const pauseGame = () => {
-    if (flow.phase !== 'playing' || paused) return;
+    if (failure || flow.phase !== 'playing' || paused) return;
+    setPower(0);
     send({ type: 'pause' });
     setPaused(true);
   };
@@ -128,9 +159,9 @@ export default function PoolGameScreen({ opponentId: startId }: { opponentId: st
     setSoundEnabled(next).catch(() => {});
   };
 
-  const showReward = flow.phase === 'levelComplete' && !!flow.lastResult?.showSurvey && !rewardDone;
+  const showReward = !failure && flow.phase === 'levelComplete' && !!flow.lastResult?.showSurvey && !rewardDone;
   const showComplete =
-    flow.phase === 'levelComplete' && !!flow.lastResult && (!flow.lastResult.showSurvey || rewardDone);
+    !failure && flow.phase === 'levelComplete' && !!flow.lastResult && (!flow.lastResult.showSurvey || rewardDone);
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -147,7 +178,7 @@ export default function PoolGameScreen({ opponentId: startId }: { opponentId: st
       <View style={styles.row}>
         <View style={styles.side}>
           <PowerMeter
-            value={power}
+            value={canShoot ? power : 0}
             disabled={!canShoot}
             onChange={(v) => {
               setPower(v);
@@ -161,16 +192,38 @@ export default function PoolGameScreen({ opponentId: startId }: { opponentId: st
         </View>
 
         <View style={styles.table}>
-          <GameWebView ref={web} onMessage={onMessage} onError={() => setFailed(true)} />
-          <View
-            pointerEvents="none"
-            style={[styles.banner, state?.tone === 'bad' && styles.bad, state?.tone === 'good' && styles.good]}
-          >
-            <Text style={styles.title}>{state?.message ?? (failed ? 'Game failed to load' : 'Loading…')}</Text>
-            <Text style={styles.detail}>
-              {state?.ballInHand && state.turn === 'player' ? 'Drag the white ball, then tap it to lock' : state?.detail}
-            </Text>
-          </View>
+          {failure ? (
+            <View style={styles.recovery}>
+              <Text style={styles.title}>Game renderer stopped</Text>
+              <Text style={styles.detail}>Restart the match or return to the lobby.</Text>
+              <Pressable style={styles.recoveryButton} onPress={restart}>
+                <Text style={styles.title}>Restart match</Text>
+              </Pressable>
+              <Pressable style={styles.recoveryButton} onPress={exit}>
+                <Text style={styles.title}>Back to lobby</Text>
+              </Pressable>
+            </View>
+          ) : (
+            <>
+              <GameWebView
+                key={engineKey}
+                ref={web}
+                onMessage={onMessage}
+                onError={onEngineError}
+                suspended={suspended}
+                monitor={!paused && (flow.phase === 'loading' || flow.phase === 'playing')}
+              />
+              <View
+                pointerEvents="none"
+                style={[styles.banner, state?.tone === 'bad' && styles.bad, state?.tone === 'good' && styles.good]}
+              >
+                <Text style={styles.title}>{state?.message ?? 'Loading…'}</Text>
+                <Text style={styles.detail}>
+                  {state?.ballInHand && state.turn === 'player' ? 'Drag the white ball, then tap it to lock' : state?.detail}
+                </Text>
+              </View>
+            </>
+          )}
         </View>
 
         <View style={[styles.side, styles.right]}>
@@ -180,7 +233,7 @@ export default function PoolGameScreen({ opponentId: startId }: { opponentId: st
             <View />
           )}
           <View style={styles.tools}>
-            <Pressable accessibilityLabel="Toggle aim guide" onPress={() => send({ type: 'guide' })}>
+            <Pressable accessibilityLabel="Toggle aim guide" disabled={!!failure || suspended || paused} onPress={() => send({ type: 'guide' })}>
               <Ionicons name="eye" size={24} color={state?.guideOn === false ? 'rgba(255,255,255,0.35)' : '#fff'} />
             </Pressable>
             <SpinControl
@@ -199,7 +252,7 @@ export default function PoolGameScreen({ opponentId: startId }: { opponentId: st
         <LevelCompletePopup result={flow.lastResult} syncing={flow.syncing} onNext={onNext} onHome={exit} />
       )}
 
-      {flow.phase === 'gameOver' && (
+      {!failure && flow.phase === 'gameOver' && (
         <GameOverlay won={false} botName={name} detail={state?.detail ?? ''} onRestart={flow.retry} onExit={exit} />
       )}
 
@@ -221,6 +274,8 @@ const styles = StyleSheet.create({
   right: { justifyContent: 'space-between' },
   tools: { alignItems: 'center', gap: 12 },
   table: { flex: 1 },
+  recovery: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 12, gap: 12 },
+  recoveryButton: { alignSelf: 'stretch', borderRadius: 8, padding: 12, backgroundColor: 'rgba(255,255,255,0.15)' },
   banner: {
     position: 'absolute', top: 4, alignSelf: 'center', maxWidth: '94%', borderRadius: 16,
     paddingHorizontal: 16, paddingVertical: 6, backgroundColor: 'rgba(0,0,0,0.75)',
