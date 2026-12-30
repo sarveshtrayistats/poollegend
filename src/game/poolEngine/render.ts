@@ -38,13 +38,14 @@ function drawScene(ctx, layout, scene) {
 var tableCache = null;
 
 function getTableLayer(layout) {
-  const key = Math.round(layout.cw) + "x" + Math.round(layout.ch) + "x" + layout.dpr;
+  const key = layout.cw + "x" + layout.ch + "x" + layout.dpr;
   if (tableCache && tableCache.key === key) return tableCache.canvas;
 
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.max(1, Math.round(layout.cw * layout.dpr));
-  canvas.height = Math.max(1, Math.round(layout.ch * layout.dpr));
+  const canvas = tableCache ? tableCache.canvas : document.createElement("canvas");
+  canvas.width = Math.max(1, Math.floor(layout.cw * layout.dpr));
+  canvas.height = Math.max(1, Math.floor(layout.ch * layout.dpr));
   const c = canvas.getContext("2d");
+  if (!c) throw new Error("Unable to create table texture");
   c.setTransform(layout.dpr, 0, 0, layout.dpr, 0, 0);
 
   const X = (x) => layout.ox + (RAIL + x) * layout.scale;

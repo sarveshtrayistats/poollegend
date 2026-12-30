@@ -50,12 +50,62 @@ var paused = false;
 var lastView = null;
 var shotTime = 0;
 
+// Keep graphics work bounded on mobile GPUs (including Android emulators).
+const DRAW_INTERVAL = 1000 / 30;
+const MAX_PHYSICS_STEPS = 15;
+const MAX_CANVAS_PIXELS = 1000000;
+var renderDirty = true;
+var lastHeartbeat = -Infinity;
+var lastSlowFrame = -Infinity;
+var appSuspended = false;
+var pageHidden = false;
+var engineFaulted = false;
+var frameId = null;
+var wakeLoop = function () {};
+
+function isInactive() {
+  return paused || appSuspended || pageHidden || engineFaulted;
+}
+
+function stopLoop() {
+  if (frameId !== null) cancelAnimationFrame(frameId);
+  frameId = null;
+  clearTimers();
+  touch = null;
+  if (poolGame && poolGame.phase === "aim" && poolGame.turn === "player") aim.power = 0;
+}
+
+function syncActivity(wasInactive) {
+  if (isInactive()) {
+    stopLoop();
+  } else if (wasInactive) {
+    if (poolGame && poolGame.phase === "aim" && poolGame.turn === "bot") startBotTurn();
+    wakeLoop();
+  }
+}
+
+function suspendGame(value) {
+  const wasInactive = isInactive();
+  appSuspended = Boolean(value);
+  syncActivity(wasInactive);
+}
+
+// A broken canvas must not throw/post a bridge message 30-120 times per second.
+function failEngine(error) {
+  if (engineFaulted) return;
+  engineFaulted = true;
+  stopLoop();
+  postToNative({ type: "error", fatal: true, message: String(error && error.message ? error.message : error) });
+}
+
 function clearTimers() {
   timers.forEach((id) => clearTimeout(id));
   timers = [];
 }
 
-function publish() {
+function publish(repaint = true) {
+  if (!poolGame) return;
+  if (repaint) renderDirty = true;
   lastView = buildView(poolGame);
   if (typeof postToNative === "function") {
     postToNative({
@@ -104,7 +154,7 @@ function executeShot(angle, powerValue) {
 
 function executeShotUnsafe(angle, powerValue) {
   const game = poolGame;
-  if (!game || game.phase !== "aim") return;
+  if (isInactive() || !game || game.phase !== "aim") return;
   if (game.turn === "bot") aim.spin = { x: 0, y: 0 };
   const own = game.groups[game.turn] || null;
   game.world.events = freshEvents();
@@ -162,14 +212,24 @@ function aimPlayerAtTarget() {
 function startBotTurn() {
   clearTimers();
   const game = poolGame;
+  if (isInactive() || !game || game.turn !== "bot" || game.phase !== "aim") return;
   if (game.ballInHand) autoPlaceCue();
+  renderDirty = true;
   timers.push(
     setTimeout(() => {
-      const shot = chooseShot(poolGame, poolLevel.id);
-      aim.angle = shot.angle;
-      const power = poolGame.stage === "break" ? 1 : shot.power;
-      aim.power = power;
-      timers.push(setTimeout(() => executeShot(shot.angle, power), 950));
+      if (isInactive() || poolGame !== game || game.turn !== "bot" || game.phase !== "aim") return;
+      try {
+        const shot = chooseShot(game, poolLevel.id);
+        aim.angle = shot.angle;
+        const power = game.stage === "break" ? 1 : shot.power;
+        aim.power = power;
+        renderDirty = true;
+        timers.push(setTimeout(() => {
+          if (!isInactive() && poolGame === game && game.turn === "bot") executeShot(shot.angle, power);
+        }, 950));
+      } catch (e) {
+        failEngine(e);
+      }
     }, 800)
   );
 }
@@ -237,7 +297,7 @@ function timeOut() {
 function step(dt) {
   const game = poolGame;
   if (!game) return;
-  if (paused) return;
+  if (isInactive()) return;
   if (game.phase === "striking") {
     aim.strike = Math.min(1, aim.strike + dt / 0.14);
     if (aim.strike === 1) {
@@ -255,14 +315,15 @@ function step(dt) {
       acc = 0;
       shotTime = 0;
       game.phase = "shooting";
+      publish();
     }
     return;
   }
   if (game.phase === "shooting") {
     shotTime += dt;
-    acc = Math.min(acc + dt, 0.2);
+    acc = Math.min(acc + dt, MAX_PHYSICS_STEPS * FIXED_DT);
     let guard = 0;
-    while (acc >= FIXED_DT && guard < 90) {
+    while (acc >= FIXED_DT && guard < MAX_PHYSICS_STEPS) {
       advance(game.world, FIXED_DT);
       acc -= FIXED_DT;
       guard += 1;
@@ -283,7 +344,7 @@ function step(dt) {
     const shown = Math.max(0, Math.ceil(clock));
     if (shown !== shownClock) {
       shownClock = shown;
-      publish();
+      publish(false);
     }
     if (clock <= 0) {
       resetClock();
@@ -294,7 +355,8 @@ function step(dt) {
 
 function onPointer(x, y, type) {
   const game = poolGame;
-  if (!game || game.phase !== "aim" || game.turn !== "player") return;
+  if (isInactive() || !game || game.phase !== "aim" || game.turn !== "player") return;
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
   const cue = cueBall(game.world);
   if (type === "down") {
     const onBall = Math.hypot(x - cue.x, y - cue.y) < BALL_R * 2.5;
@@ -315,13 +377,20 @@ function onPointer(x, y, type) {
     if (isFreeSpot(nx, ny, game.world.balls, cue)) {
       cue.x = nx;
       cue.y = ny;
+      renderDirty = true;
     }
   } else if (!touch.onBall) {
     aim.angle = Math.atan2(y - cue.y, x - cue.x);
+    renderDirty = true;
   }
 }
 
+function canPlayerAim() {
+  return !isInactive() && poolGame && poolGame.phase === "aim" && poolGame.turn === "player";
+}
+
 function releaseShot(cancelled) {
+  if (!canPlayerAim()) return;
   const game = poolGame;
   if (!cancelled && aim.power >= 0.05 && game.turn === "player" && !game.ballInHand) {
     executeShot(aim.angle, aim.power);
@@ -332,41 +401,36 @@ function releaseShot(cancelled) {
 }
 
 function nudgeAim(delta) {
+  if (!canPlayerAim() || !Number.isFinite(delta)) return;
   aim.angle += delta;
+  renderDirty = true;
 }
 
 function setPowerValue(value) {
-  aim.power = value;
+  if (!canPlayerAim() || !Number.isFinite(value)) return;
+  aim.power = clampAim(value, 0, 1);
+  renderDirty = true;
 }
 
 function setSpinValue(value) {
-  aim.spin = value;
+  if (!canPlayerAim() || !Number.isFinite(value.x) || !Number.isFinite(value.y)) return;
+  const length = Math.max(1, Math.hypot(value.x, value.y));
+  aim.spin = { x: value.x / length, y: value.y / length };
   publish();
 }
 
 function toggleGuide() {
+  if (!poolGame || isInactive() || poolGame.phase === "over") return;
   aim.guide = !aim.guide;
   publish();
 }
 
 function restartGame() {
-  clearTimers();
-  paused = false;
-  matchEnded = false;
-  shotCount = 0;
-  foulCount = 0;
-  acc = 0;
-  touch = null;
-  poolGame = createGame(poolLevel.name);
-  aim.angle = -Math.PI / 2;
-  aim.power = 0.6;
-  aim.spin = { x: 0, y: 0 };
-  aim.strike = 0;
-  resetClock();
-  publish();
+  if (poolLevel) startMatch(poolLevel.id);
 }
 
 function startMatch(levelId) {
+  if (engineFaulted) return;
   clearTimers();
   paused = false;
   matchEnded = false;
@@ -379,10 +443,13 @@ function startMatch(levelId) {
   aim.spin = { x: 0, y: 0 };
   aim.strike = 0;
   acc = 0;
+  shotTime = 0;
   touch = null;
   resetClock();
   publish();
+  wakeLoop();
 }
+
 function scene() {
   const game = poolGame;
   return {
@@ -402,78 +469,134 @@ function scene() {
 
 function setupCanvas() {
   const host = document.getElementById("pool-host");
+  if (!host) throw new Error("Pool canvas host is missing");
   const canvas = document.createElement("canvas");
   host.appendChild(canvas);
   const ctx = canvas.getContext("2d");
-  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+  if (!ctx) throw new Error("Unable to create the pool canvas");
+  let layout = null;
 
   function resize() {
-    const w = Math.max(60, window.innerWidth);
-    const h = Math.max(60, window.innerHeight);
-    canvas.style.width = w + "px";
-    canvas.style.height = h + "px";
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+    const w = host.clientWidth;
+    const h = host.clientHeight;
+    // Android can report a zero-sized view briefly during navigation.
+    if (!(w > 0 && h > 0)) {
+      layout = null;
+      return;
+    }
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5, Math.sqrt(MAX_CANVAS_PIXELS / (w * h)));
+    if (layout && layout.cw === w && layout.ch === h && layout.dpr === dpr) return;
+    canvas.width = Math.max(1, Math.floor(w * dpr));
+    canvas.height = Math.max(1, Math.floor(h * dpr));
+    layout = computeLayout(w, h, dpr);
+    renderDirty = true;
   }
   resize();
-  window.addEventListener("resize", resize);
+  window.addEventListener("resize", () => {
+    try { resize(); } catch (e) { failEngine(e); }
+  });
+  canvas.addEventListener("contextlost", () => failEngine(new Error("Canvas context lost")));
 
   function toTable(event) {
+    if (!layout || !layout.scale) return null;
     const rect = canvas.getBoundingClientRect();
-    const layout = computeLayout(canvas.clientWidth, canvas.clientHeight, dpr);
     return {
       x: (event.clientX - rect.left - layout.ox) / layout.scale - RAIL,
       y: (event.clientY - rect.top - layout.oy) / layout.scale - RAIL,
     };
   }
 
-  let dragging = false;
   canvas.addEventListener("pointerdown", (e) => {
     const p = toTable(e);
-    dragging = true;
+    if (!p) return;
     onPointer(p.x, p.y, "down");
   });
   canvas.addEventListener("pointermove", (e) => {
-    if (!dragging) return;
+    if (!touch) return;
     const p = toTable(e);
-    onPointer(p.x, p.y, "move");
+    if (p) onPointer(p.x, p.y, "move");
   });
   canvas.addEventListener("pointerup", (e) => {
-    if (!dragging) return;
-    dragging = false;
     const p = toTable(e);
-    onPointer(p.x, p.y, "up");
+    if (touch && p) onPointer(p.x, p.y, "up");
+    touch = null;
   });
-  canvas.addEventListener("pointercancel", () => {
-    dragging = false;
-  });
+  canvas.addEventListener("pointercancel", () => { touch = null; });
 
-  let last = performance.now();
-  function loop(now) {
-    try {
-      const dt = Math.min((now - last) / 1000, 0.05);
-      last = now;
-      step(dt);
-      const layout = computeLayout(canvas.clientWidth, canvas.clientHeight, dpr);
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (poolGame) drawScene(ctx, layout, scene());
-    } catch (e) {
-      postToNative({ type: "error", message: String(e && e.message ? e.message : e) });
-    }
-    requestAnimationFrame(loop);
+  let last = null;
+  let lastDraw = -Infinity;
+  let wasAnimating = false;
+  function schedule() {
+    if (frameId === null && poolGame && !isInactive()) frameId = requestAnimationFrame(loop);
   }
-  requestAnimationFrame(loop);
+  wakeLoop = function () {
+    if (frameId !== null || isInactive()) return;
+    last = null; // Never catch up time spent in the background.
+    lastDraw = -Infinity;
+    renderDirty = true;
+    schedule();
+  };
+
+  function loop(now) {
+    frameId = null;
+    if (isInactive() || !poolGame) return;
+    try {
+      const elapsed = last === null ? 0 : Math.max(0, now - last);
+      const dt = Math.min(0.05, elapsed / 1000);
+      last = now;
+      if (layout) {
+        step(dt);
+        const animating = poolGame.phase === "striking" || poolGame.phase === "shooting" ||
+          poolGame.world.balls.some((b) => !b.active && b.drop && now - b.drop.at < 280);
+        // Redraw the last animation frame as well, so no pocketed ball is left on screen.
+        if (wasAnimating && !animating) renderDirty = true;
+        wasAnimating = animating;
+        if ((renderDirty || animating) && now - lastDraw >= DRAW_INTERVAL - 1) {
+          ctx.setTransform(layout.dpr, 0, 0, layout.dpr, 0, 0);
+          drawScene(ctx, layout, scene());
+          renderDirty = false;
+          lastDraw = now;
+        }
+      }
+      // Low-rate diagnostics cross the WebView boundary; no per-frame logging.
+      if (now - lastHeartbeat >= 2000) {
+        lastHeartbeat = now;
+        postToNative({ type: "heartbeat" });
+      }
+      if (elapsed > 100 && now - lastSlowFrame >= 10000) {
+        lastSlowFrame = now;
+        postToNative({ type: "diagnostic", message: "Slow frame: " + Math.round(elapsed) +
+          "ms, phase=" + poolGame.phase + ", canvas=" + canvas.width + "x" + canvas.height });
+      }
+    } catch (e) {
+      failEngine(e);
+      return;
+    }
+    if (poolGame.phase !== "over" || wasAnimating || renderDirty) schedule();
+  }
+
+  function updateVisibility(hidden) {
+    const wasInactive = isInactive();
+    pageHidden = hidden;
+    postToNative({ type: "visibility", hidden: hidden });
+    syncActivity(wasInactive);
+  }
+
+  pageHidden = document.hidden;
+  document.addEventListener("visibilitychange", () => updateVisibility(document.hidden));
+  window.addEventListener("pagehide", () => updateVisibility(true));
+  window.addEventListener("pageshow", () => updateVisibility(document.hidden));
 }
 
 function pauseGame() {
-  if (paused) return;
+  const wasInactive = isInactive();
   paused = true;
-  clearTimers();
+  syncActivity(wasInactive);
 }
 
 function resumeGame() {
-  if (!paused) return;
+  const wasInactive = isInactive();
   paused = false;
-  if (poolGame && poolGame.phase === "aim" && poolGame.turn === "bot") startBotTurn();
+  syncActivity(wasInactive);
 }
 `;

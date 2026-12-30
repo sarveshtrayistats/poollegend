@@ -35,14 +35,30 @@ function handleNative(m) {
     case "resume":
       resumeGame();
       break;
+    case "suspend":
+      suspendGame(m.value);
+      break;
   }
 }
 
+// Some Android WebView versions dispatch a bubbling document message.
+// Listen on both platforms without processing the same event twice.
+const nativeEvents = new WeakSet();
+
 function onNativeMessage(event) {
+  if (nativeEvents.has(event)) return;
+  nativeEvents.add(event);
+  let message;
   try {
-    handleNative(typeof event.data === "string" ? JSON.parse(event.data) : event.data);
+    message = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
   } catch (e) {
-    // ignore malformed messages
+    return; // Ignore malformed JSON, but do not swallow actual engine failures.
+  }
+  if (!message || typeof message.type !== "string" || engineFaulted) return;
+  try {
+    handleNative(message);
+  } catch (e) {
+    failEngine(e);
   }
 }
 
@@ -52,7 +68,8 @@ window.addEventListener("message", onNativeMessage);
 try {
   setupCanvas();
   postToNative({ type: "ready" });
+  postToNative({ type: "visibility", hidden: pageHidden });
 } catch (e) {
-  postToNative({ type: "error", message: "Startup: " + String(e && e.message ? e.message : e) });
+  failEngine(new Error("Startup: " + String(e && e.message ? e.message : e)));
 }
 `;

@@ -13,24 +13,32 @@ var BALL_LX = BALL_LIGHT[0];
 var BALL_LY = BALL_LIGHT[1];
 var BALL_LZ = BALL_LIGHT[2];
 
-function ballTexture(ball, radiusPx) {
-  const res = Math.max(20, Math.min(72, Math.round(radiusPx * 4)));
-  const m = ball.rot;
-  const key = res + ":" + m[0].toFixed(2) + "," + m[1].toFixed(2) + "," + m[2].toFixed(2) + "," + m[5].toFixed(2) + "," + m[8].toFixed(2);
-  if (ball._sprite && ball._sprite.key === key) return ball._sprite;
+// One reusable texture per ball number, including across re-racks. Pocket
+// animations scale the sprite rather than reallocating image data every frame.
+var ballSprites = new Map();
 
-  if (!ball._canvas) {
-    ball._canvas = document.createElement("canvas");
-    ball._ctx = ball._canvas.getContext("2d");
+function ballTexture(ball, radiusPx) {
+  const res = Math.max(20, Math.min(48, Math.round(radiusPx * 4)));
+  const m = ball.rot;
+  const key = res + ":" + m.map((v) => v.toFixed(2)).join(",");
+  let sprite = ballSprites.get(ball.number);
+  if (sprite && sprite.key === key) return sprite;
+
+  if (!sprite) {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Unable to create ball texture");
+    sprite = { canvas: canvas, ctx: ctx, img: null, key: null };
+    ballSprites.set(ball.number, sprite);
   }
-  const canvas = ball._canvas;
-  if (canvas.width !== res) {
+  const canvas = sprite.canvas;
+  if (!sprite.img || canvas.width !== res) {
     canvas.width = res;
     canvas.height = res;
-    ball._img = ball._ctx.createImageData(res, res);
+    sprite.img = sprite.ctx.createImageData(res, res);
   }
-  const c = ball._ctx;
-  const img = ball._img;
+  const c = sprite.ctx;
+  const img = sprite.img;
   const data = img.data;
   const R = res / 2;
   const rgb = ball.number === 0 ? [252, 250, 246] : BALL_RGB[ball.number] || [210, 210, 210];
@@ -72,8 +80,8 @@ function ballTexture(ball, radiusPx) {
     }
   }
   c.putImageData(img, 0, 0);
-  ball._sprite = { key: key, canvas: canvas };
-  return ball._sprite;
+  sprite.key = key;
+  return sprite;
 }
 
 function drawBallNumber(ctx, ball, cx, cy, radiusPx) {
@@ -114,32 +122,52 @@ function drawGloss(ctx, x, y, r) {
   spot(0.3, 0.82, 0.6, "rgba(150,255,170,0.28)");
 }
 
-function drawBall(ctx, b, x, y, r) {
-  ctx.drawImage(ballTexture(b, r).canvas, x - r, y - r, r * 2, r * 2);
+// Lighting does not rotate with the ball. Rasterize it once rather than
+// allocating four radial gradients per ball on every rendered frame.
+var ballDecorations = null;
+function getBallDecorations() {
+  if (ballDecorations) return ballDecorations;
+  const gloss = document.createElement("canvas");
+  gloss.width = gloss.height = 64;
+  const gc = gloss.getContext("2d");
+  if (!gc) throw new Error("Unable to create gloss texture");
+  drawGloss(gc, 32, 32, 32);
+
+  const shadow = document.createElement("canvas");
+  shadow.width = shadow.height = 64;
+  const sc = shadow.getContext("2d");
+  if (!sc) throw new Error("Unable to create shadow texture");
+  const g = sc.createRadialGradient(32, 32, 32 * 0.3 / 1.25, 32, 32, 32);
+  g.addColorStop(0, "rgba(0,0,0,0.5)");
+  g.addColorStop(1, "rgba(0,0,0,0)");
+  sc.fillStyle = g;
+  sc.fillRect(0, 0, 64, 64);
+  ballDecorations = { gloss: gloss, shadow: shadow };
+  return ballDecorations;
+}
+
+function drawBall(ctx, b, x, y, r, textureRadius) {
+  ctx.drawImage(ballTexture(b, textureRadius).canvas, x - r, y - r, r * 2, r * 2);
   drawBallNumber(ctx, b, x, y, r);
-  drawGloss(ctx, x, y, r);
+  ctx.drawImage(getBallDecorations().gloss, x - r, y - r, r * 2, r * 2);
 }
 
 function drawBalls(ctx, balls, X, Y, S) {
   const r = S(BALL_R);
   const now = performance.now();
+  const shadow = getBallDecorations().shadow;
 
   balls.forEach((b) => {
     if (!b.active) return;
     const x = X(b.x) + r * 0.25;
     const y = Y(b.y) + r * 0.4;
-    const g = ctx.createRadialGradient(x, y, r * 0.3, x, y, r * 1.25);
-    g.addColorStop(0, "rgba(0,0,0,0.5)");
-    g.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.arc(x, y, r * 1.25, 0, Math.PI * 2);
-    ctx.fill();
+    const sr = r * 1.25;
+    ctx.drawImage(shadow, x - sr, y - sr, sr * 2, sr * 2);
   });
 
   balls.forEach((b) => {
     if (b.active) {
-      drawBall(ctx, b, X(b.x), Y(b.y), r);
+      drawBall(ctx, b, X(b.x), Y(b.y), r, r);
       return;
     }
     if (!b.drop) return;
@@ -149,7 +177,7 @@ function drawBalls(ctx, balls, X, Y, S) {
     const y = b.drop.y + (b.drop.py - b.drop.y) * t;
     ctx.save();
     ctx.globalAlpha = 1 - t * t;
-    drawBall(ctx, b, X(x), Y(y), r * (1 - 0.45 * t));
+    drawBall(ctx, b, X(x), Y(y), r * (1 - 0.45 * t), r);
     ctx.restore();
   });
 }
