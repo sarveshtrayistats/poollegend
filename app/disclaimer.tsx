@@ -1,5 +1,4 @@
-import RewardsDisclaimerScreen from '../screens/RewardsDisclaimerScreen';
-
+import DisclaimerScreen from '../src/screens/DisclaimerScreen';
 export default function Disclaimer() {
-  return <RewardsDisclaimerScreen />;
+  return <DisclaimerScreen />;
 }

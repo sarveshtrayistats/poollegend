@@ -16,7 +16,7 @@ var BALL_LZ = BALL_LIGHT[2];
 function ballTexture(ball, radiusPx) {
   const res = Math.max(20, Math.min(72, Math.round(radiusPx * 4)));
   const m = ball.rot;
-  const key = res + ":" + m[0].toFixed(3) + "," + m[1].toFixed(3) + "," + m[2].toFixed(3) + "," + m[5].toFixed(3) + "," + m[8].toFixed(3);
+  const key = res + ":" + m[0].toFixed(2) + "," + m[1].toFixed(2) + "," + m[2].toFixed(2) + "," + m[5].toFixed(2) + "," + m[8].toFixed(2);
   if (ball._sprite && ball._sprite.key === key) return ball._sprite;
 
   if (!ball._canvas) {
@@ -24,10 +24,13 @@ function ballTexture(ball, radiusPx) {
     ball._ctx = ball._canvas.getContext("2d");
   }
   const canvas = ball._canvas;
-  canvas.width = res;
-  canvas.height = res;
+  if (canvas.width !== res) {
+    canvas.width = res;
+    canvas.height = res;
+    ball._img = ball._ctx.createImageData(res, res);
+  }
   const c = ball._ctx;
-  const img = c.createImageData(res, res);
+  const img = ball._img;
   const data = img.data;
   const R = res / 2;
   const rgb = ball.number === 0 ? [252, 250, 246] : BALL_RGB[ball.number] || [210, 210, 210];

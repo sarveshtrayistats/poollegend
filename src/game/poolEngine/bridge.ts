@@ -29,6 +29,12 @@ function handleNative(m) {
     case "restart":
       restartGame();
       break;
+    case "pause":
+      pauseGame();
+      break;
+    case "resume":
+      resumeGame();
+      break;
   }
 }
 
@@ -43,6 +49,10 @@ function onNativeMessage(event) {
 document.addEventListener("message", onNativeMessage);
 window.addEventListener("message", onNativeMessage);
 
-setupCanvas();
-postToNative({ type: "ready" });
+try {
+  setupCanvas();
+  postToNative({ type: "ready" });
+} catch (e) {
+  postToNative({ type: "error", message: "Startup: " + String(e && e.message ? e.message : e) });
+}
 `;

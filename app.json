@@ -1,35 +1,26 @@
 {
   "expo": {
-    "name": "pool-legends",
-    "slug": "pool-legends",
+    "name": "Pool Pro Master",
+    "slug": "pool-pro-master",
     "version": "1.0.0",
+    "scheme": "poolpro",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
-    "ios": {
-      "supportsTablet": true
-    },
     "android": {
-      "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
-      },
-      "predictiveBackGestureEnabled": false,
       "package": "com.neuralbyt.poollegends",
-      "versionCode": 1
-    },
-    "web": {
-      "favicon": "./assets/favicon.png"
+      "versionCode": 1,
+      "predictiveBackGestureEnabled": false
     },
     "plugins": [
       "expo-router",
       "expo-status-bar",
-      "@react-native-firebase/app",
-      "@react-native-firebase/analytics",
-      "@react-native-firebase/auth",
-      "@react-native-google-signin/google-signin"
+      [
+        "react-native-google-mobile-ads",
+        {
+          "androidAppId": "ca-app-pub-5686269557208989~5733833431"
+        }
+      ],
+      "expo-font"
     ]
   }
 }

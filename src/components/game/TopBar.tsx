@@ -5,10 +5,10 @@ import { colors } from '../../constants/theme';
 
 type Props = {
   botName: string; turn?: 'player' | 'bot'; clock: number; clockMax: number;
-  onRestart: () => void; onExit: () => void;
+  onRestart: () => void; onExit: () => void; onPause: () => void;
 };
 
-export default function TopBar({ botName, turn, clock, clockMax, onRestart, onExit }: Props) {
+export default function TopBar({ botName, turn, clock, clockMax, onRestart, onExit, onPause }: Props) {
   const [menu, setMenu] = useState(false);
 
   const player = (name: string, active: boolean, label: string) => (
@@ -41,6 +41,7 @@ export default function TopBar({ botName, turn, clock, clockMax, onRestart, onEx
           <View style={styles.menu}>
             <Pressable onPress={() => { setMenu(false); onRestart(); }} style={styles.item}><Text style={styles.text}>Restart match</Text></Pressable>
             <Pressable onPress={onExit} style={styles.item}><Text style={styles.text}>Back to lobby</Text></Pressable>
+            <Pressable onPress={() => {setMenu(false);onPause();}}style={styles.item}><Text style={styles.text}>Pause</Text></Pressable>
           </View>
         )}
       </View>

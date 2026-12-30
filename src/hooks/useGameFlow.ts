@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { TOTAL_LEVELS } from '../constants/game';
-import { reportLevelComplete, reportLevelStart } from '@/services/gameSession';
+import { reportLevelComplete, reportLevelStart } from '../services/gameSession';
 
 export type Phase = 'loading' | 'playing' | 'levelComplete' | 'gameOver';
 export type RunResult = { shots: number; fouls: number; stars: number; score: number };
@@ -14,7 +14,7 @@ type Options = {
 export function useGameFlow(initialLevel: number, { highestLevel, onBegin }: Options) {
   const [phase, setPhase] = useState<Phase>('loading');
   const [level, setLevel] = useState(initialLevel);
-  const [lastResult, setLastResult] = useState<(RunResult & { level: number; rewardCoins: number }) | null>(null);
+  const [lastResult, setLastResult] = useState<(RunResult & { level: number; rewardCoins: number; showSurvey: boolean }) | null>(null);
   const [syncing, setSyncing] = useState(false);
 
   const levelRef = useRef(initialLevel);
@@ -32,7 +32,7 @@ export function useGameFlow(initialLevel: number, { highestLevel, onBegin }: Opt
 
   const complete = useCallback((run: RunResult) => {
     const lvl = levelRef.current;
-    setLastResult({ ...run, level: lvl, rewardCoins: 0 });
+    setLastResult({ ...run, level: lvl, rewardCoins: 0, showSurvey: false });
     setPhase('levelComplete');
     setSyncing(true);
 
@@ -45,7 +45,11 @@ export function useGameFlow(initialLevel: number, { highestLevel, onBegin }: Opt
     })
       .then((res) => {
         nextRef.current = res.nextLevel;
-        setLastResult((r) => (r && r.level === lvl ? { ...r, rewardCoins: res.rewardCoins } : r));
+        setLastResult((r) =>
+          r && r.level === lvl
+            ? { ...r, rewardCoins: res.rewardCoins, showSurvey: res.showSurvey }
+            : r
+        );
       })
       .finally(() => {
         if (pendingRef.current === job) {

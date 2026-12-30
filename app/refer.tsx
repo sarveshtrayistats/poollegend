@@ -1,5 +1,4 @@
-import ReferScreen from '../screens/ReferScreen';
-
+import ReferScreen from '../src/screens/ReferScreen';
 export default function Refer() {
   return <ReferScreen />;
 }
